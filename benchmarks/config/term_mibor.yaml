@@ -1,0 +1,88 @@
+pipeline:
+  name: "TERM MIBOR"
+
+rca:
+  enabled: true
+
+db_defaults:
+  conn:
+    host: "localhost"
+    port: 5432
+    dbname: "your_db"
+    user: "your_user"
+    password: "your_password"
+
+  db_queries:
+
+    raw_data_query: |
+      select
+        quote_time,
+        max(case when quote_tenor = '14 DAYS' then quote_rate end) as "14 DAYS RATE",
+        max(case when quote_tenor = '1 MONTH' then quote_rate end) as "1 MONTH RATE",
+        max(case when quote_tenor = '3 MONTHS' then quote_rate end) as "3 MONTHS RATE"
+      from tb_term_mibor_data
+      where quote_date = :processRunDate
+      group by quote_time
+      order by quote_time
+
+    outliers_query: |
+      select quote_tenor, quote_rate, quote_time 
+      from tb_term_mibor_data 
+      where quote_date = :processRunDate and outlier = true
+
+    preoutliers_data_query: |
+      select tenor_name, weighted_avg, standard_deviation
+      from tb_term_mibor_keymetrics
+      where process_run_date = :processRunDate
+      and processing_stage = 'PRE-OUTLIERS'
+
+    postoutliers_data_query: |
+      select tenor_name, weighted_avg, standard_deviation
+      from tb_term_mibor_keymetrics
+      where process_run_date = :processRunDate
+      and processing_stage = 'POST-OUTLIERS'
+
+    final_output_query: |
+      select tenor_name, rate
+      from tb_term_mibor
+      where process_run_date = :processRunDate
+
+  pipeline:
+    type: "dataset_comparison"
+    stages:
+
+      - stage_name: "final_output"
+        excel_source: "final_output_rates"
+        db_source: "final_output"
+        column_mapping:
+          TENOR: "tenor_name"
+          FBIL TERM MIBOR: "rate"
+        validations:
+          - type: "count_match"
+          - type: "value_match"
+            key_columns: ["tenor_name"]
+            columns: ["rate"]
+
+  validation_rules:
+    default_tolerance: 0.0
+
+  working_file:
+    location: "LOCAL"
+    folder_path: "./examples"
+    file_pattern: "term_mibor.xlsx"
+    pick_strategy: "latest_modified"
+
+    sheets:
+      - name: "FINAL_OUTPUT"
+        tables:
+          - table_name: "final_output_rates"
+            start_cell: "A1"
+            has_header: true
+
+  llm_integration:
+    primary_model: "microsoft/Phi-3-small-8k-instruct"
+    temperature: 0.1
+    max_tokens: 300
+
+  knowledge:
+    qdrant_collection: "benchmark_knowledge"

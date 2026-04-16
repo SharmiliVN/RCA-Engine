@@ -1,0 +1,82 @@
+pipeline:
+  name: "MROR"
+
+rca:
+  enabled: true
+
+db_defaults:
+  conn:
+    host: "localhost"
+    port: 5432
+    dbname: "your_db"
+    user: "your_user"
+    password: "your_password"
+
+  db_queries:
+
+    raw_data_query: |
+      SELECT tenor, yield, trade_amt_fv_cr
+      FROM tb_mror_trade_data
+      WHERE DATE(created_date) = :processRunDate
+
+    outliers_query: |
+      SELECT tenor, yield, trade_amt_fv_cr
+      FROM tb_mror_trade_data
+      WHERE DATE(created_date) = :processRunDate AND outlier = true
+
+    preoutliers_data_query: |
+      SELECT weighted_avg, standard_deviation
+      FROM tb_mror_keymetrics
+      WHERE process_run_date = :processRunDate
+      AND processing_stage = 'PRE-OUTLIERS'
+
+    postoutliers_data_query: |
+      SELECT weighted_avg, standard_deviation
+      FROM tb_mror_keymetrics
+      WHERE process_run_date = :processRunDate
+      AND processing_stage = 'POST-OUTLIERS'
+
+    final_output_query: |
+      SELECT tenor, rate
+      FROM tb_mror
+      WHERE process_run_date = :processRunDate
+
+  pipeline:
+    type: "dataset_comparison"
+    stages:
+
+      - stage_name: "final_rate"
+        excel_source: "final_rate"
+        db_source: "final_output"
+        column_mapping:
+          Tenor: "tenor"
+          Repo Benchmark Rate: "rate"
+        validations:
+          - type: "count_match"
+          - type: "value_match"
+            key_columns: ["tenor"]
+            columns: ["rate"]
+
+  validation_rules:
+    default_tolerance: 0.0
+
+  working_file:
+    location: "LOCAL"
+    folder_path: "./examples"
+    file_pattern: "mror.xlsx"
+    pick_strategy: "latest_modified"
+
+    sheets:
+      - name: "FINAL RATE"
+        tables:
+          - table_name: "final_rate"
+            start_cell: "A1"
+            has_header: true
+
+  llm_integration:
+    primary_model: "microsoft/Phi-3-small-8k-instruct"
+    temperature: 0.1
+    max_tokens: 300
+
+  knowledge:
+    qdrant_collection: "benchmark_knowledge"
